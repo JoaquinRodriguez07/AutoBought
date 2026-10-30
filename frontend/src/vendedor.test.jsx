@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 
@@ -48,6 +48,7 @@ jest.mock("./dashboard/apiDashboard", () => ({
   obtenerRiesgoAgotamiento: jest.fn(() =>
     Promise.resolve({ mes: "2026-11", umbrales: { alto: 15, medio: 30 }, repuestos: [] })
   ),
+  obtenerDetalleRepuesto: jest.fn(),
   obtenerEvolucionVentas: jest.fn(() =>
     Promise.resolve({ meses: [], proyeccion: { mes: "2026-11", unidades: 0 } })
   ),
@@ -68,8 +69,9 @@ import { CartProvider, useCart } from "./context/CartContext";
 import { VehicleProvider } from "./context/VehicleContext";
 import { PitProvider } from "./context/PitContext";
 import { crearToken } from "./testTokens";
+import { simularTamanioDelGrafico } from "./dashboard/testGrafico";
 import toast from "react-hot-toast";
-import { obtenerStock } from "./dashboard/apiDashboard";
+import { obtenerDetalleRepuesto, obtenerStock } from "./dashboard/apiDashboard";
 import {
   agregarItemCarrito,
   login,
@@ -134,7 +136,12 @@ const rutaActual = () => screen.getByTestId("ruta-actual").textContent;
 // El dashboard se carga diferido (React.lazy). Se importa antes para que el
 // primer test que lo abre no dependa de cuánto tarda en cargarse cuando la
 // suite corre en paralelo.
-beforeAll(() => import("./dashboard/Dashboard"));
+beforeAll(() =>
+  Promise.all([
+    import("./dashboard/Dashboard"),
+    import("./dashboard/DetalleRepuestoVendedor"),
+  ])
+);
 
 beforeEach(() => {
   obtenerRepuestos.mockResolvedValue([]);
@@ -304,6 +311,68 @@ describe("Navbar según el perfil", () => {
 
 describe("App con sesión de vendedor", () => {
   beforeEach(() => guardar(sesionDe("employee")));
+
+  it("opens a selected dashboard part and shows its stock, sales history, forecast and risk", async () => {
+    const user = userEvent.setup();
+    const restaurarGrafico = simularTamanioDelGrafico();
+    const meses = [
+      "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04",
+      "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10",
+    ];
+    obtenerStock.mockResolvedValueOnce({
+      umbralStockBajo: 5,
+      repuestos: [
+        {
+          id: 42,
+          codigo: "FRE-042",
+          nombre: "Pastillas de freno Bosch",
+          fabricante: "Bosch",
+          categoria: "Frenos",
+          stock: 8,
+          stockBajo: false,
+        },
+      ],
+    });
+    obtenerDetalleRepuesto.mockResolvedValueOnce({
+      id: 42,
+      codigo: "FRE-042",
+      nombre: "Pastillas de freno Bosch",
+      fabricante: "Bosch",
+      categoria: "Frenos",
+      precio: 2500,
+      stock: 8,
+      stockBajo: false,
+      unidadesVendidas: 120,
+      meses: meses.map((mes) => ({ mes, unidades: 10, facturacion: 25000, enCurso: false })),
+      proyeccion: { mes: "2026-11", unidades: 12 },
+      demandaProyectada: 12,
+      demandaDiaria: 0.4,
+      diasCobertura: 20,
+      riesgo: "medium",
+    });
+
+    try {
+      renderApp("/dashboard?vista=stock");
+
+      await user.click(await screen.findByRole("button", { name: "Pastillas de freno Bosch" }));
+
+      expect(await screen.findByRole("heading", { name: "Pastillas de freno Bosch" })).toBeInTheDocument();
+      expect(rutaActual()).toBe("/dashboard/repuestos/42");
+      expect(obtenerDetalleRepuesto).toHaveBeenCalledWith("42");
+      expect(screen.getByText("Stock actual", { selector: "p" }).parentElement.parentElement).toHaveTextContent("8");
+      expect(screen.getByText("Unidades vendidas", { selector: "p" }).parentElement.parentElement).toHaveTextContent("120");
+      expect(screen.getByText("Demanda proyectada", { selector: "p" }).parentElement.parentElement).toHaveTextContent("12");
+      expect(screen.getByText("Cobertura", { selector: "p" }).parentElement.parentElement).toHaveTextContent("Riesgo medio");
+
+      const grafico = screen.getByRole("figure", {
+        name: "Ventas reales y demanda proyectada de Pastillas de freno Bosch",
+      });
+      expect(within(grafico).getAllByRole("row")).toHaveLength(14);
+      await waitFor(() => expect(document.querySelectorAll(".recharts-line").length).toBe(2));
+    } finally {
+      restaurarGrafico();
+    }
+  });
 
   it("greets the seller in the dashboard, in its own portal, with the data from the API", async () => {
     renderApp("/dashboard");

@@ -2,7 +2,13 @@ jest.mock("../api", () => ({ API_BASE_URL: "http://api", avisarSesionInvalida: j
 jest.mock("../auth", () => ({ obtenerSesion: () => ({ token: "token-vendedor" }) }));
 
 import { avisarSesionInvalida } from "../api";
-import { ajustarStock, crearRepuesto, obtenerEvolucionVentas, obtenerStock } from "./apiDashboard";
+import {
+  ajustarStock,
+  crearRepuesto,
+  obtenerDetalleRepuesto,
+  obtenerEvolucionVentas,
+  obtenerStock,
+} from "./apiDashboard";
 
 const responder = (status, body) =>
   jest.fn().mockResolvedValue({ ok: status < 400, status, json: () => Promise.resolve(body) });
@@ -39,6 +45,45 @@ it("maps the stock to the UI shape", async () => {
     umbralStockBajo: 5,
     repuestos: [{ id: 1, codigo: "FRE-001", nombre: "Pastillas", fabricante: "Bosch", categoria: "Frenos", stock: 2, stockBajo: true }],
   });
+});
+
+it("maps a seller part detail including its sales history, forecast and risk", async () => {
+  global.fetch = responder(200, {
+    id: 7,
+    part_code: "FRE-007",
+    name: "Pastillas",
+    manufacturer: "Bosch",
+    category: "Frenos",
+    price: 2500,
+    stock: 38,
+    low_stock: false,
+    units_sold: 360,
+    months: [{ month: "2026-10", units: 30, revenue: 75000, in_progress: true }],
+    projection: { month: "2026-11", units: 32 },
+    daily_demand: 1.07,
+    coverage_days: 35.5,
+    risk: "low",
+  });
+
+  await expect(obtenerDetalleRepuesto(7)).resolves.toEqual({
+    id: 7,
+    codigo: "FRE-007",
+    nombre: "Pastillas",
+    fabricante: "Bosch",
+    categoria: "Frenos",
+    stock: 38,
+    demandaProyectada: 32,
+    demandaDiaria: 1.07,
+    diasCobertura: 35.5,
+    riesgo: "low",
+    precio: 2500,
+    stockBajo: false,
+    unidadesVendidas: 360,
+    meses: [{ mes: "2026-10", unidades: 30, facturacion: 75000, enCurso: true }],
+    proyeccion: { mes: "2026-11", unidades: 32 },
+  });
+
+  expect(global.fetch.mock.calls[0][0]).toBe("http://api/api/v1/analytics/parts/7");
 });
 
 it("ends the session on a 401", async () => {

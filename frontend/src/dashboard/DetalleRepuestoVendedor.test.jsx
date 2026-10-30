@@ -71,6 +71,7 @@ it("shows the stock, the units sold and the sales history of the part", async ()
   expect(obtenerDetalleRepuesto).toHaveBeenCalledWith("7");
   expect(indicador("Stock actual")).toHaveTextContent("38");
   expect(indicador("Unidades vendidas")).toHaveTextContent("360");
+  expect(indicador("Cobertura")).toHaveTextContent("Riesgo bajo");
 
   const grafico = screen.getByRole("figure", { name: "Ventas reales y demanda proyectada de Pastillas de freno Bosch" });
   expect(within(grafico).getAllByRole("row")).toHaveLength(14); // encabezado + 12 meses + proyección
@@ -86,6 +87,14 @@ it("shows the projected demand and the stockout risk", async () => {
   expect(indicador("Demanda proyectada")).toHaveTextContent("noviembre de 2026");
   expect(indicador("Cobertura")).toHaveTextContent("10 días");
   expect(indicador("Cobertura")).toHaveTextContent("Riesgo alto");
+});
+
+it("shows the medium risk label and coverage value", async () => {
+  obtenerDetalleRepuesto.mockResolvedValue(detalle({ diasCobertura: 20, riesgo: "medium" }));
+  renderDetalle();
+
+  expect(await screen.findByText("Riesgo medio")).toBeInTheDocument();
+  expect(indicador("Cobertura")).toHaveTextContent("20 días");
 });
 
 it("says that a part that was never sold has no sales yet", async () => {
@@ -105,7 +114,37 @@ it("says that a part that was never sold has no sales yet", async () => {
   expect(await screen.findByText("Este repuesto todavía no registra ventas")).toBeInTheDocument();
   expect(indicador("Stock actual")).toHaveTextContent("4");
   expect(indicador("Stock actual")).toHaveTextContent("Stock bajo");
+  expect(indicador("Unidades vendidas")).toHaveTextContent("0");
+  expect(indicador("Demanda proyectada")).toHaveTextContent("0");
+  expect(indicador("Cobertura")).toHaveTextContent("Sin demanda proyectada");
   expect(screen.queryByRole("figure")).not.toBeInTheDocument();
+});
+
+it("shows a loading state and then the part details", async () => {
+  let resolver;
+  obtenerDetalleRepuesto.mockReturnValueOnce(new Promise((resolve) => {
+    resolver = resolve;
+  }));
+  renderDetalle();
+
+  expect(screen.getByLabelText("Cargando…")).toBeInTheDocument();
+  resolver(detalle());
+
+  expect(await screen.findByRole("heading", { name: "Pastillas de freno Bosch" })).toBeInTheDocument();
+});
+
+it("shows a load error and retries the detail request", async () => {
+  const user = userEvent.setup();
+  obtenerDetalleRepuesto
+    .mockRejectedValueOnce(new Error("No pudimos cargar el repuesto."))
+    .mockResolvedValueOnce(detalle());
+  renderDetalle();
+
+  expect(await screen.findByText("No pudimos cargar el repuesto.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Reintentar" }));
+
+  expect(await screen.findByRole("heading", { name: "Pastillas de freno Bosch" })).toBeInTheDocument();
+  expect(obtenerDetalleRepuesto).toHaveBeenCalledTimes(2);
 });
 
 it("adjusts the stock from 38 to 50 and reloads the part", async () => {
